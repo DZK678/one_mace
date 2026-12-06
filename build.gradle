@@ -2,9 +2,9 @@
 // `./gradlew build` collects the two release jars into build/libs/ at the repository root.
 plugins {
     id 'base'
-    id 'net.neoforged.moddev' version '2.0.149' apply false
-    id 'fabric-loom' version '1.15.5' apply false
-    id 'me.modmuss50.mod-publish-plugin' version '2.2.1' apply false
+    id 'net.neoforged.moddev' apply false
+    id 'fabric-loom' apply false
+    id 'me.modmuss50.mod-publish-plugin' apply false
 }
 
 // ---------------------------------------------------------------- publishing secrets
@@ -32,6 +32,23 @@ ext.publishSecret = { String name ->
             .orElse(dotEnv.map { Map<String, String> vars -> vars[name] ?: null })
 }
 
+// ---------------------------------------------------------------- release changelog
+// Release notes = the top section of CHANGELOG.md (from its first '## ' heading up to the next one).
+// The release workflow passes the same section in RELEASE_CHANGELOG; that takes precedence when set.
+ext.releaseChangelog = providers.environmentVariable('RELEASE_CHANGELOG')
+        .orElse(providers.fileContents(layout.projectDirectory.file('CHANGELOG.md')).asText.map { String text ->
+            List<String> section = []
+            for (String line : text.readLines()) {
+                if (line.startsWith('## ')) {
+                    if (!section.isEmpty()) break
+                } else if (section.isEmpty()) {
+                    continue
+                }
+                section << line
+            }
+            section.join('\n').trim()
+        })
+
 subprojects {
     apply plugin: 'java'
 
@@ -44,9 +61,9 @@ subprojects {
                 : "${mod_id}-${project.name}-${minecraft_version}"
     }
 
-    // Mojang ships Java 21 to end users in 1.21.1, so mods target Java 21.
+    // Mods target the Java version Mojang ships with the game (java_version).
     java {
-        toolchain.languageVersion = JavaLanguageVersion.of(21)
+        toolchain.languageVersion = JavaLanguageVersion.of(java_version as int)
     }
 
     repositories {
@@ -65,7 +82,7 @@ subprojects {
 
     tasks.withType(JavaCompile).configureEach {
         options.encoding = 'UTF-8'
-        options.release = 21
+        options.release = java_version as int
     }
 
     def licenseName = "LICENSE_${mod_id}" // resolved now: closures must not read project properties at execution

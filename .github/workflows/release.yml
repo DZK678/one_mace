@@ -1,0 +1,77 @@
+name: Release
+
+# Tag v<mod_version>+<minecraft_version>, e.g. v1.0.1+1.21.1 ('+' is a pattern operator, hence the escape).
+on:
+  push:
+    tags: ['v*\+*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check tag against gradle.properties and CHANGELOG.md
+        id: props
+        run: |
+          prop() { grep -E "^$1=" gradle.properties | cut -d= -f2 | tr -d '[:space:]'; }
+          mod_version=$(prop mod_version)
+          mc_version=$(prop minecraft_version)
+          expected="v${mod_version}+${mc_version}"
+          if [ "$GITHUB_REF_NAME" != "$expected" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match gradle.properties ($expected)"
+            exit 1
+          fi
+          heading=$(grep -m1 -E '^## ' CHANGELOG.md || true)
+          if ! grep -qF "$mod_version" <<<"$heading"; then
+            echo "::error::The top CHANGELOG.md section ('$heading') is not for $mod_version"
+            exit 1
+          fi
+          echo "java=$(prop java_version)" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: ${{ steps.props.outputs.java }}
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: true
+
+      # Any failing test stops the job here: nothing is published.
+      - name: Test and build
+        run: ./gradlew test build
+
+      # The top section of CHANGELOG.md (first '## ' heading up to the next) becomes the release notes.
+      - name: Extract release changelog
+        run: |
+          mkdir -p build
+          awk '/^## /{ if (found) exit; found = 1 } found' CHANGELOG.md > build/release-changelog.md
+          test -s build/release-changelog.md
+          {
+            echo 'RELEASE_CHANGELOG<<__RELEASE_CHANGELOG_EOF__'
+            cat build/release-changelog.md
+            echo '__RELEASE_CHANGELOG_EOF__'
+          } >> "$GITHUB_ENV"
+
+      - name: Publish to Modrinth and CurseForge
+        run: ./gradlew publishMods
+        env:
+          MODRINTH_TOKEN: ${{ secrets.MODRINTH_TOKEN }}
+          MODRINTH_PROJECT_ID: ${{ secrets.MODRINTH_PROJECT_ID }}
+          CURSEFORGE_TOKEN: ${{ secrets.CURSEFORGE_TOKEN }}
+          CURSEFORGE_PROJECT_ID: ${{ secrets.CURSEFORGE_PROJECT_ID }}
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-${{ github.ref_name }}
+          path: |
+            build/libs/*.jar
+            build/release-changelog.md

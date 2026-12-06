@@ -69,9 +69,9 @@ dependencies {
     // Create integration uses @Pseudo string-target mixins, so Create is NOT needed at compile time.
     // ./gradlew :neoforge:runGameTestServer -PwithCreate=true runs the GameTests with Create 6 installed.
     if (project.findProperty('withCreate') == 'true') {
-        localRuntime("com.simibubi.create:create-1.21.1:${create_version}") { transitive = false }
+        localRuntime("com.simibubi.create:create-${create_minecraft_version}:${create_version}") { transitive = false }
         localRuntime "net.createmod.ponder:ponder-neoforge:${ponder_version}"
-        localRuntime "dev.engine-room.flywheel:flywheel-neoforge-1.21.1:${flywheel_version}"
+        localRuntime "dev.engine-room.flywheel:flywheel-neoforge-${create_minecraft_version}:${flywheel_version}"
         localRuntime "com.tterrag.registrate:Registrate:${registrate_version}"
     }
 }
@@ -112,7 +112,7 @@ neoForge.ideSyncTask generateModMetadata
 // ---------------------------------------------------------------- publishing (./gradlew publishMods)
 publishMods {
     file = tasks.named('jar', Jar).flatMap { it.archiveFile }
-    changelog = providers.fileContents(rootProject.layout.projectDirectory.file('CHANGELOG.md')).asText
+    changelog = rootProject.releaseChangelog
     type = STABLE
     displayName = "${mod_name} ${mod_version} (NeoForge ${minecraft_version})"
     version = "${mod_version}+${minecraft_version}-neoforge"
@@ -123,15 +123,15 @@ publishMods {
     modrinth {
         accessToken = rootProject.publishSecret('MODRINTH_TOKEN')
         projectId = rootProject.publishSecret('MODRINTH_PROJECT_ID')
-        minecraftVersions.add(minecraft_version)
+        minecraftVersions.addAll(publish_minecraft_versions.split(',')*.trim())
         optional('create')
     }
 
     curseforge {
         accessToken = rootProject.publishSecret('CURSEFORGE_TOKEN')
         projectId = rootProject.publishSecret('CURSEFORGE_PROJECT_ID')
-        minecraftVersions.add(minecraft_version)
-        javaVersions.add(JavaVersion.VERSION_21)
+        minecraftVersions.addAll(publish_minecraft_versions.split(',')*.trim())
+        javaVersions.add(JavaVersion.toVersion(java_version))
         serverRequired = true
         optional('create')
     }

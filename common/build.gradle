@@ -6,6 +6,7 @@ plugins {
 
 neoForge {
     neoFormVersion = neo_form_version
+    addModdingDependenciesTo(sourceSets.test) // vanilla classes for unit tests (no game bootstrap)
     parchment {
         mappingsVersion = parchment_mappings_version
         minecraftVersion = parchment_minecraft_version
@@ -18,6 +19,20 @@ dependencies {
     compileOnly "io.github.llamalad7:mixinextras-common:${mixinextras_version}"
     compileOnly "org.ow2.asm:asm-tree:${asm_version}"
     compileOnly 'org.jetbrains:annotations:24.1.0'
+
+    // Headless unit tests of pure logic (no Minecraft bootstrap): ./gradlew :common:test
+    testImplementation platform("org.junit:junit-bom:${junit_version}")
+    testImplementation 'org.junit.jupiter:junit-jupiter'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+    testCompileOnly 'org.jetbrains:annotations:24.1.0'
+}
+
+tasks.named('test', Test) {
+    useJUnitPlatform()
+    // Minecraft's logging writes logs/ into the working directory: keep it out of the source tree.
+    def runDir = layout.buildDirectory.dir('test-run').get().asFile
+    workingDir = runDir
+    doFirst { runDir.mkdirs() }
 }
 
 // Expose sources/resources to the loader projects (MultiLoader layout).

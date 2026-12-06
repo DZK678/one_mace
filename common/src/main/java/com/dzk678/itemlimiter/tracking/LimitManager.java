@@ -69,14 +69,11 @@ public final class LimitManager {
 
     // ---------------------------------------------------------------- O(1) checks
 
-    /**
-     * Strict threshold: creating {@code count} more items is refused only if it would push the world total
-     * <em>past</em> the limit ({@code active + count > limit}). At {@code 0 / 1} one more mace is allowed.
-     */
+    /** See {@link LimitMath#wouldExceed}: refused only if {@code active + count > limit}. */
     public static boolean wouldExceed(Item item, int count) {
         int limit = LimiterConfig.limitOf(item);
         if (limit < 0 || server == null) return false;
-        return data().activeCount(TrackingIds.key(item)) + count > limit;
+        return LimitMath.wouldExceed(limit, data().activeCount(TrackingIds.key(item)), count);
     }
 
     public static boolean canCreate(Item item, int count) {
@@ -187,8 +184,8 @@ public final class LimitManager {
             data.touch(id, where, now);
             session.present.add(id);
             int seen = session.seenCounts.merge(id, stack.getCount(), Integer::sum);
-            if (seen > tracked.count() && !session.bypass) {
-                int excess = Math.min(seen - tracked.count(), stack.getCount());
+            int excess = LimitMath.duplicateExcess(tracked.count(), seen, stack.getCount());
+            if (excess > 0 && !session.bypass) {
                 stack.shrink(excess);
                 session.seenCounts.merge(id, -excess, Integer::sum);
                 session.duplicatesRemoved += excess;
@@ -205,18 +202,18 @@ public final class LimitManager {
         // Untracked (never stamped, stamp from another world, or freed earlier).
         if (session.bypass) return false;
         boolean changed = false;
-        int room = limit - data.activeCount(key);
-        if (room <= 0) {
+        int keep = LimitMath.keepUntracked(limit, data.activeCount(key), stack.getCount());
+        if (keep <= 0) {
             session.voided += stack.getCount();
             ItemLimiter.LOGGER.info("[itemlimiter] Voided {} x{} over the world limit at {}", key, stack.getCount(), where.describe().getString());
             notifyPlayer(session.player, Component.translatable("itemlimiter.message.voided", new ItemStack(item).getHoverName(), limit));
             stack.setCount(0);
             return true;
         }
-        if (stack.getCount() > room) {
-            session.voided += stack.getCount() - room;
+        if (stack.getCount() > keep) {
+            session.voided += stack.getCount() - keep;
             notifyPlayer(session.player, Component.translatable("itemlimiter.message.voided", new ItemStack(item).getHoverName(), limit));
-            stack.setCount(room);
+            stack.setCount(keep);
             changed = true;
         }
         // An unregistered UUID is kept (e.g. a creative move re-claims the same item), but only for its first copy:
@@ -352,8 +349,7 @@ public final class LimitManager {
             allowance.put(id, left - legit);
             int cloned = stack.getCount() - legit;
             if (cloned <= 0) return false;
-            int room = Math.max(0, limit - data.activeCount(key));
-            int keep = Math.min(cloned, room);
+            int keep = LimitMath.keepUntracked(limit, data.activeCount(key), cloned);
             if (cloned > keep) {
                 stack.shrink(cloned - keep);
                 dropped[0] = item;

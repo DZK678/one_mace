@@ -11,6 +11,7 @@ import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.Items;
+import org.jetbrains.annotations.Nullable;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -120,25 +121,13 @@ public final class LimiterConfig {
             return;
         }
         try {
-            JsonObject root = JsonParser.parseString(Files.readString(file, StandardCharsets.UTF_8)).getAsJsonObject();
-            enableAdvancement = bool(root, "enableAdvancement", true);
-            allowCreativeBypass = bool(root, "allowCreativeBypass", false);
-            broadcastCraftAlert = bool(root, "broadcastCraftAlert", true);
+            Settings parsed = parse(JsonParser.parseString(Files.readString(file, StandardCharsets.UTF_8)).getAsJsonObject());
+            enableAdvancement = parsed.enableAdvancement();
+            allowCreativeBypass = parsed.allowCreativeBypass();
+            broadcastCraftAlert = parsed.broadcastCraftAlert();
             LIMITS.clear();
-            if (root.has("limits") && root.get("limits").isJsonObject()) {
-                for (Map.Entry<String, JsonElement> e : root.getAsJsonObject("limits").entrySet()) {
-                    if (e.getKey().startsWith("_")) continue;
-                    ResourceLocation id = ResourceLocation.tryParse(e.getKey());
-                    if (id == null || !e.getValue().isJsonPrimitive()) {
-                        ItemLimiter.LOGGER.warn("[itemlimiter] Ignoring invalid limit entry '{}'", e.getKey());
-                        continue;
-                    }
-                    LIMITS.put(id, Math.max(0, e.getValue().getAsInt()));
-                }
-            }
-            if (root.has("_examples") && root.get("_examples").isJsonObject()) {
-                examples = root.getAsJsonObject("_examples");
-            }
+            LIMITS.putAll(parsed.limits());
+            if (parsed.examples() != null) examples = parsed.examples();
         } catch (Exception ex) {
             // Never overwrite a file the admin is editing: keep the previous in-memory values.
             ItemLimiter.LOGGER.error("[itemlimiter] Failed to read {} - keeping previous settings", file, ex);
@@ -147,17 +136,7 @@ public final class LimiterConfig {
     }
 
     public static synchronized void save() {
-        JsonObject root = new JsonObject();
-        root.addProperty("_comment", "Global Item Limiter. 'limits' maps an item id to the maximum number of that item allowed "
-                + "to exist in the whole world at once. Change limits in-game with /itemlimit set|remove, or edit this file "
-                + "and restart. Keys starting with '_' are ignored.");
-        root.addProperty("enableAdvancement", enableAdvancement);
-        root.addProperty("allowCreativeBypass", allowCreativeBypass);
-        root.addProperty("broadcastCraftAlert", broadcastCraftAlert);
-        JsonObject limits = new JsonObject();
-        LIMITS.forEach((id, max) -> limits.addProperty(id.toString(), max));
-        root.add("limits", limits);
-        root.add("_examples", examples);
+        JsonObject root = toJson(new Settings(enableAdvancement, allowCreativeBypass, broadcastCraftAlert, LIMITS, examples));
         Path file = path();
         try {
             Files.createDirectories(file.getParent());
@@ -167,6 +146,52 @@ public final class LimiterConfig {
         } catch (IOException ex) {
             ItemLimiter.LOGGER.error("[itemlimiter] Failed to write {}", file, ex);
         }
+    }
+
+    // ---------------------------------------------------------------- (de)serialization, no IO or registries
+
+    /** The contents of the config file. {@code examples} is null when the file has no {@code _examples} block. */
+    public record Settings(boolean enableAdvancement, boolean allowCreativeBypass, boolean broadcastCraftAlert,
+                           Map<ResourceLocation, Integer> limits, @Nullable JsonObject examples) {}
+
+    /**
+     * Reads a config document. Keys starting with {@code _}, invalid item ids and non-numeric values are skipped;
+     * negative limits are clamped to 0. Missing booleans take their defaults.
+     */
+    public static Settings parse(JsonObject root) {
+        Map<ResourceLocation, Integer> limits = new LinkedHashMap<>();
+        if (root.has("limits") && root.get("limits").isJsonObject()) {
+            for (Map.Entry<String, JsonElement> e : root.getAsJsonObject("limits").entrySet()) {
+                if (e.getKey().startsWith("_")) continue;
+                ResourceLocation id = ResourceLocation.tryParse(e.getKey());
+                Integer max = intOrNull(e.getValue());
+                if (id == null || max == null) {
+                    ItemLimiter.LOGGER.warn("[itemlimiter] Ignoring invalid limit entry '{}'", e.getKey());
+                    continue;
+                }
+                limits.put(id, Math.max(0, max));
+            }
+        }
+        JsonObject examples = root.has("_examples") && root.get("_examples").isJsonObject()
+                ? root.getAsJsonObject("_examples") : null;
+        return new Settings(bool(root, "enableAdvancement", true), bool(root, "allowCreativeBypass", false),
+                bool(root, "broadcastCraftAlert", true), limits, examples);
+    }
+
+    /** Writes a config document; {@link #parse} of the result yields the same settings. */
+    public static JsonObject toJson(Settings settings) {
+        JsonObject root = new JsonObject();
+        root.addProperty("_comment", "Global Item Limiter. 'limits' maps an item id to the maximum number of that item allowed "
+                + "to exist in the whole world at once. Change limits in-game with /itemlimit set|remove, or edit this file "
+                + "and restart. Keys starting with '_' are ignored.");
+        root.addProperty("enableAdvancement", settings.enableAdvancement());
+        root.addProperty("allowCreativeBypass", settings.allowCreativeBypass());
+        root.addProperty("broadcastCraftAlert", settings.broadcastCraftAlert());
+        JsonObject limits = new JsonObject();
+        settings.limits().forEach((id, max) -> limits.addProperty(id.toString(), max));
+        root.add("limits", limits);
+        root.add("_examples", settings.examples() != null ? settings.examples() : defaultExamples());
+        return root;
     }
 
     /**
@@ -184,6 +209,16 @@ public final class LimiterConfig {
         });
         itemLimits = Collections.unmodifiableMap(resolved);
         limitedIds = Set.copyOf(ids);
+    }
+
+    @Nullable
+    private static Integer intOrNull(JsonElement e) {
+        if (!e.isJsonPrimitive() || e.getAsJsonPrimitive().isBoolean()) return null;
+        try {
+            return new java.math.BigDecimal(e.getAsString().trim()).intValueExact(); // 3 and "3"; not 2.5 or "abc"
+        } catch (ArithmeticException | NumberFormatException ex) {
+            return null;
+        }
     }
 
     private static boolean bool(JsonObject o, String key, boolean def) {

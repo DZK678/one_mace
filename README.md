@@ -104,7 +104,8 @@ Requires JDK 21. The project is a multi-loader Gradle build with Mojang mappings
 ## Publishing to Modrinth and CurseForge
 
 Releases are uploaded with [mod-publish-plugin](https://modmuss50.github.io/mod-publish-plugin/). One command
-publishes both jars (NeoForge and Fabric, Minecraft 1.21.1, release channel), with `CHANGELOG.md` as the changelog:
+publishes both jars (NeoForge and Fabric, Minecraft 1.21.1, release channel), with the top section of `CHANGELOG.md` as
+the changelog. Pushing a `v<mod_version>+<minecraft_version>` tag does this in CI (`.github/workflows/release.yml`):
 
 ```bash
 ./gradlew build publishMods                          # upload both jars

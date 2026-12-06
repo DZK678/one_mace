@@ -1,0 +1,41 @@
+name: CI
+
+on:
+  push:
+    branches: [main, '1.21.*']
+  pull_request:
+    branches: [main, '1.21.*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # The Java version is read from gradle.properties, so Minecraft-version branches need no workflow edits.
+      - name: Read Java version
+        id: props
+        run: echo "java=$(grep -E '^java_version=' gradle.properties | cut -d= -f2 | tr -d '[:space:]')" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: ${{ steps.props.outputs.java }}
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Test and build
+        run: ./gradlew test build
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: jars-${{ github.sha }}
+          path: build/libs/*.jar
+          if-no-files-found: error

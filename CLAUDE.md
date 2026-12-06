@@ -23,7 +23,22 @@ Before writing any code, inspect `gradle.properties` (all versions live there), 
   `method_17727` in ShapedRecipe but `method_17729` in ShapelessRecipe): Fabric's dev GameTests run with Mojang names
   and will NOT catch this, so check `remapJar` output for "Conflict mapping" / "Cannot remap" warnings.
 - Build: `./gradlew build` → `build/libs/itemlimiter-{neoforge,fabric}-1.21.1-<version>.jar`.
-  Tests: `./gradlew :neoforge:runGameTestServer [-PwithCreate=true]` and `./gradlew :fabric:runGametest`.
+  Tests: `./gradlew test` (headless JUnit 5 in `common/src/test`: pure logic only, e.g. `LimitMath`, config
+  `parse`/`toJson`, the ledger; never bootstrap the game), `./gradlew :neoforge:runGameTestServer [-PwithCreate=true]`
+  and `./gradlew :fabric:runGametest`. Manual QA checklist: `TESTING.md`.
+- Every Minecraft-version-specific value (MC/Java version, mappings, loader/API versions, Gradle plugin versions,
+  Create artifacts, publish game versions) lives in `gradle.properties`; build scripts stay version-agnostic.
+
+## 1a. Branching & Releases
+- **One branch per Minecraft target** (`main` = newest, plus `1.21.1`, `1.21.4`, ...). A port changes
+  `gradle.properties` and the version-specific code only. No preprocessor/Stonecutter macros.
+- Fix bugs on the oldest affected branch, then `git cherry-pick -x <sha>` onto each newer branch; resolve API drift
+  there in the cherry-pick commit.
+- **Release:** bump `mod_version` in `gradle.properties` → add a `## <mod_version> — Minecraft <mc>` section at the
+  **top** of `CHANGELOG.md` → commit → `git tag v<mod_version>+<minecraft_version>` (e.g. `v1.0.1+1.21.1`) →
+  `git push origin <tag>`. `.github/workflows/release.yml` checks tag/version/changelog match, runs
+  `./gradlew test build`, and only then runs `publishMods` with the top changelog section (secrets `MODRINTH_TOKEN`,
+  `MODRINTH_PROJECT_ID`, `CURSEFORGE_TOKEN`, `CURSEFORGE_PROJECT_ID`). Release each branch with its own tag.
 
 ## 2. Core Architecture & Constraints
 Do NOT scan all loaded chunks or offline player files on every server tick—this causes severe TPS drops. Use a **Hybrid Ledger + Deep Audit** architecture:

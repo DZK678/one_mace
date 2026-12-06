@@ -10,6 +10,12 @@ pluginManagement {
             url = 'https://maven.neoforged.net/releases'
         }
     }
+    // Versions come from gradle.properties, so a Minecraft-version branch only edits that file.
+    plugins {
+        id 'net.neoforged.moddev' version "${moddev_version}"
+        id 'fabric-loom' version "${loom_version}"
+        id 'me.modmuss50.mod-publish-plugin' version "${mod_publish_version}"
+    }
 }
 
 plugins {

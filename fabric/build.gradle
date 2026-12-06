@@ -58,6 +58,7 @@ tasks.named('processResources', ProcessResources) {
             mod_issues               : mod_issues,
             minecraft_version        : minecraft_version,
             fabric_loader_min_version: fabric_loader_min_version,
+            java_version             : java_version,
     ]
     inputs.properties replaceProperties
     filesMatching('fabric.mod.json') {
@@ -100,7 +101,7 @@ loom {
 // ---------------------------------------------------------------- publishing (./gradlew publishMods)
 publishMods {
     file = tasks.named('remapJar', AbstractArchiveTask).flatMap { it.archiveFile }
-    changelog = providers.fileContents(rootProject.layout.projectDirectory.file('CHANGELOG.md')).asText
+    changelog = rootProject.releaseChangelog
     type = STABLE
     displayName = "${mod_name} ${mod_version} (Fabric ${minecraft_version})"
     version = "${mod_version}+${minecraft_version}-fabric"
@@ -111,7 +112,7 @@ publishMods {
     modrinth {
         accessToken = rootProject.publishSecret('MODRINTH_TOKEN')
         projectId = rootProject.publishSecret('MODRINTH_PROJECT_ID')
-        minecraftVersions.add(minecraft_version)
+        minecraftVersions.addAll(publish_minecraft_versions.split(',')*.trim())
         requires('fabric-api')
         optional('create-fabric')
     }
@@ -119,8 +120,8 @@ publishMods {
     curseforge {
         accessToken = rootProject.publishSecret('CURSEFORGE_TOKEN')
         projectId = rootProject.publishSecret('CURSEFORGE_PROJECT_ID')
-        minecraftVersions.add(minecraft_version)
-        javaVersions.add(JavaVersion.VERSION_21)
+        minecraftVersions.addAll(publish_minecraft_versions.split(',')*.trim())
+        javaVersions.add(JavaVersion.toVersion(java_version))
         serverRequired = true
         requires('fabric-api')
         optional('create-fabric')
