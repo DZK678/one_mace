@@ -149,7 +149,9 @@ public final class LimitManager {
      * <ul>
      *   <li>registered UUID: update last-seen; if more items carry this UUID than recorded, void the excess (dupe);</li>
      *   <li>no UUID / unknown UUID: register it if the limit has room, otherwise void it (failsafe guard),
-     *       unless creative bypass applies.</li>
+     *       unless creative bypass applies. A UUID that was unknown when this sweep first saw it stays "unknown"
+     *       for further copies, which get fresh UUIDs instead of being treated as duplicates;</li>
+     *   <li>strip mode ({@code /itemlimit remove}): remove the tracking UUID.</li>
      * </ul>
      */
     public static boolean observe(ItemStack stack, TrackedLocation where, ScanSession session) {
@@ -164,6 +166,13 @@ public final class LimitManager {
         UUID id = TrackingIds.get(stack);
         session.found++;
 
+        if (session.stripIds) {
+            if (id == null || session.presenceOnly) return false; // presence-only NBT is never rewritten
+            TrackingIds.clear(stack);
+            session.stripped += stack.getCount();
+            return true;
+        }
+
         if (session.presenceOnly) {
             if (id != null && key.equals(data.itemOf(id))) {
                 session.present.add(id);
@@ -173,7 +182,7 @@ public final class LimitManager {
             return false;
         }
 
-        if (id != null && key.equals(data.itemOf(id))) {
+        if (id != null && key.equals(data.itemOf(id)) && !session.claimedUnindexed.contains(id)) {
             ItemLimitSavedData.Tracked tracked = data.get(id);
             data.touch(id, where, now);
             session.present.add(id);
@@ -210,8 +219,12 @@ public final class LimitManager {
             stack.setCount(room);
             changed = true;
         }
+        // An unregistered UUID is kept (e.g. a creative move re-claims the same item), but only for its first copy:
+        // further copies sharing it are other unindexed items, not duplicates of a tracked one.
         UUID newId = id != null && data.get(id) == null ? id : UUID.randomUUID();
-        if (!newId.equals(id)) {
+        if (newId.equals(id)) {
+            session.claimedUnindexed.add(id);
+        } else {
             TrackingIds.set(stack, newId);
             changed = true;
         }
@@ -262,26 +275,110 @@ public final class LimitManager {
     /**
      * A creative-mode client is about to overwrite inventory slot contents ({@code ServerboundSetCreativeModeSlotPacket}).
      * The creative screen deletes items (trash slot, "destroy all", picking up and never placing) only by sending an
-     * empty or different stack, so every tracked UUID present in {@code previous} (deep: shulker boxes, bundles) and
-     * not carried over into {@code incoming} is freed right away. Items that reappear later (the client moved them)
-     * are re-claimed by {@link #afterCreativeSlotChange}.
+     * empty or different stack, so every tracked UUID present in the slot's previous contents (deep: shulker boxes,
+     * bundles) and not carried over into {@code incoming} is freed right away. Items that reappear later (the client
+     * moved them) are re-claimed by {@link #afterCreativeSlotChange}.
+     * <p>
+     * Then creative clones (middle-click copies the stack, tracking UUID included) are resolved, see
+     * {@link #resolveCreativeClones}. {@code incoming} may be modified in place.
+     *
+     * @return true if {@code incoming} was changed, so the client's copy of the inventory is stale
      */
-    public static void beforeCreativeSlotChange(ServerPlayer player, ItemStack previous, ItemStack incoming) {
-        if (server == null || !DeepItemScanner.mayContainLimited(previous)) return;
-        Map<UUID, Integer> before = new HashMap<>();
-        countInto(previous, before);
-        if (before.isEmpty()) return;
-        Map<UUID, Integer> after = new HashMap<>();
-        countInto(incoming, after);
-        ItemLimitSavedData data = data();
-        before.forEach((id, n) -> {
-            int removed = n - after.getOrDefault(id, 0);
-            if (removed > 0 && data.get(id) != null) {
-                data.decrement(id, removed);
-                ItemLimiter.LOGGER.info("[itemlimiter] {} removed {} tracked item(s) (id {}) in creative mode; slot freed",
-                        player.getGameProfile().getName(), removed, id);
+    public static boolean beforeCreativeSlotChange(ServerPlayer player, int slotNum, ItemStack incoming) {
+        if (server == null) return false;
+        ItemStack previous = player.inventoryMenu.getSlot(slotNum).getItem();
+        if (DeepItemScanner.mayContainLimited(previous)) {
+            Map<UUID, Integer> before = new HashMap<>();
+            countInto(previous, before);
+            if (!before.isEmpty()) {
+                Map<UUID, Integer> after = new HashMap<>();
+                countInto(incoming, after);
+                ItemLimitSavedData data = data();
+                before.forEach((id, n) -> {
+                    int removed = n - after.getOrDefault(id, 0);
+                    if (removed > 0 && data.get(id) != null) {
+                        data.decrement(id, removed);
+                        ItemLimiter.LOGGER.info("[itemlimiter] {} removed {} tracked item(s) (id {}) in creative mode; slot freed",
+                                player.getGameProfile().getName(), removed, id);
+                    }
+                });
             }
+        }
+        return resolveCreativeClones(player, slotNum, incoming);
+    }
+
+    /**
+     * A stack written by a creative client that carries a still-registered UUID, while the player's other slots
+     * (cursor, 2x2 grid and ender chest included; the overwritten slot excluded) already hold as many items with that
+     * UUID as the ledger records, is a clone. While {@code active < limit} the cloned items are registered under a fresh
+     * UUID (or, when the stack also holds legitimate items of a shared stackable UUID, that UUID's count is raised);
+     * past the limit exactly the cloned items are removed from {@code incoming}, never the original.
+     * Skipped under creative bypass, which never dedupes.
+     */
+    private static boolean resolveCreativeClones(ServerPlayer player, int slotNum, ItemStack incoming) {
+        if (!DeepItemScanner.mayContainLimited(incoming)) return false;
+        if (LimiterConfig.allowCreativeBypass() && player.isCreative()) return false;
+        Map<UUID, Integer> incomingIds = new HashMap<>();
+        countInto(incoming, incomingIds);
+        ItemLimitSavedData data = data();
+        // allowance = how many more items carrying each UUID the ledger accounts for
+        Map<UUID, Integer> allowance = new HashMap<>();
+        for (UUID id : incomingIds.keySet()) {
+            ItemLimitSavedData.Tracked t = data.get(id);
+            if (t != null) allowance.put(id, t.count());
+        }
+        if (allowance.isEmpty()) return false;
+        Map<UUID, Integer> elsewhere = new HashMap<>();
+        for (int i = 0; i < player.inventoryMenu.slots.size(); i++) {
+            if (i != slotNum) countInto(player.inventoryMenu.getSlot(i).getItem(), elsewhere);
+        }
+        countInto(player.inventoryMenu.getCarried(), elsewhere);
+        for (int i = 0; i < player.getEnderChestInventory().getContainerSize(); i++) {
+            countInto(player.getEnderChestInventory().getItem(i), elsewhere);
+        }
+        allowance.replaceAll((id, n) -> n - elsewhere.getOrDefault(id, 0));
+
+        TrackedLocation loc = TrackedLocation.player(player);
+        long now = server.overworld().getGameTime();
+        Item[] dropped = {null};
+        boolean changed = DeepItemScanner.scan(incoming, loc, server.registryAccess(), (stack, where) -> {
+            UUID id = TrackingIds.get(stack);
+            Integer left = id == null ? null : allowance.get(id);
+            Item item = stack.getItem();
+            ResourceLocation key = TrackingIds.key(item);
+            int limit = LimiterConfig.limitOf(item);
+            if (left == null || limit < 0 || !key.equals(data.itemOf(id))) return false;
+            int legit = Math.min(stack.getCount(), Math.max(0, left));
+            allowance.put(id, left - legit);
+            int cloned = stack.getCount() - legit;
+            if (cloned <= 0) return false;
+            int room = Math.max(0, limit - data.activeCount(key));
+            int keep = Math.min(cloned, room);
+            if (cloned > keep) {
+                stack.shrink(cloned - keep);
+                dropped[0] = item;
+                ItemLimiter.LOGGER.warn("[itemlimiter] Removed {} creative clone(s) of {} (id {}) from {}: limit reached",
+                        cloned - keep, key, id, player.getGameProfile().getName());
+            }
+            if (keep > 0) {
+                UUID newId = id;
+                if (legit == 0) {
+                    newId = UUID.randomUUID();
+                    TrackingIds.set(stack, newId);
+                    data.register(key, newId, keep, where, now);
+                } else {
+                    data.setCount(id, data.get(id).count() + keep);
+                }
+                ItemLimiter.LOGGER.info("[itemlimiter] {} cloned {} x{} in creative mode ({}/{}) id={}",
+                        player.getGameProfile().getName(), key, keep, data.activeCount(key), limit, newId);
+                triggerAdvancement(player, stack);
+            }
+            return true;
         });
+        if (dropped[0] != null) {
+            notifyPlayer(player, Component.translatable("itemlimiter.message.duplicate", new ItemStack(dropped[0]).getHoverName()));
+        }
+        return changed;
     }
 
     /**

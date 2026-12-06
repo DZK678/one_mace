@@ -28,12 +28,20 @@ public final class ScanSession {
     /** When set, only this item is examined; stacks of every other limited item are left alone. */
     @Nullable
     ResourceLocation onlyItem;
+    /** Strip mode ({@code /itemlimit remove}): delete the tracking UUID from every stack seen, nothing else. */
+    boolean stripIds;
 
     final Map<UUID, Integer> seenCounts = new HashMap<>();
     final Set<UUID> present = new HashSet<>();
     final Set<UUID> presenceOnlyIds = new HashSet<>();
+    /**
+     * UUIDs that were not in the ledger when first seen in this sweep and were registered as-is (leftovers of a
+     * removed limit, or freed earlier). Another stack with the same UUID is not a duplicate of a tracked item: it is
+     * another unindexed copy and is claimed under a fresh UUID.
+     */
+    final Set<UUID> claimedUnindexed = new HashSet<>();
 
-    public int found, registered, voided, duplicatesRemoved, freed, adjusted;
+    public int found, stripped, registered, voided, duplicatesRemoved, freed, adjusted;
 
     public ScanSession() {}
 

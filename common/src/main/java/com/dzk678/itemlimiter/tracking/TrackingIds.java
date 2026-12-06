@@ -32,6 +32,11 @@ public final class TrackingIds {
         CustomData.update(DataComponents.CUSTOM_DATA, stack, tag -> tag.putUUID(KEY, id));
     }
 
+    /** Removes the tracking UUID; drops {@code custom_data} entirely if nothing else is left in it. */
+    public static void clear(ItemStack stack) {
+        CustomData.update(DataComponents.CUSTOM_DATA, stack, tag -> tag.remove(KEY));
+    }
+
     /** The stack's real item, even when its count is 0 (where {@link ItemStack#getItem()} returns air). */
     public static Item rawItem(ItemStack stack) {
         return stack == ItemStack.EMPTY ? stack.getItem() : ((ItemStackAccessor) (Object) stack).itemlimiter$item();

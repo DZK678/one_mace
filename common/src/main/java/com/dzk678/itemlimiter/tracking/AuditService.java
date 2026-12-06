@@ -102,10 +102,25 @@ public final class AuditService {
         return run(server, item);
     }
 
+    /**
+     * Used by {@code /itemlimit remove} while the limit is still configured: removes the tracking UUID from every
+     * reachable copy of {@code item} (online and offline players, loaded chunks), so a later {@code /itemlimit set}
+     * finds plain, unindexed items. The ledger is not touched. Copies in unloaded chunks or in block entity NBT that
+     * is only read (never rewritten) keep their UUID; {@link LimitManager#observe} treats those as unindexed.
+     */
+    public static Report stripForItem(MinecraftServer server, ResourceLocation item) {
+        return run(server, item, true);
+    }
+
     private static Report run(MinecraftServer server, @Nullable ResourceLocation onlyItem) {
+        return run(server, onlyItem, false);
+    }
+
+    private static Report run(MinecraftServer server, @Nullable ResourceLocation onlyItem, boolean strip) {
         long start = System.currentTimeMillis();
         ScanSession session = new ScanSession();
         session.onlyItem = onlyItem;
+        session.stripIds = strip;
         ItemLimitSavedData data = ItemLimitSavedData.get(server);
 
         Map<ResourceLocation, Integer> limits = LimiterConfig.limits();
@@ -115,7 +130,7 @@ public final class AuditService {
                 if (!limits.containsKey(item)) data.clearItem(item);
             }
             limits.forEach(data::syncLimit);
-        } else {
+        } else if (!strip) {
             Integer limit = limits.get(onlyItem);
             if (limit != null) data.syncLimit(onlyItem, limit);
         }
@@ -154,7 +169,7 @@ public final class AuditService {
         }
 
         // 4. Reconcile: free UUIDs that are gone from places we fully inspected.
-        for (ResourceLocation item : data.trackedItems()) {
+        for (ResourceLocation item : strip ? Set.<ResourceLocation>of() : data.trackedItems()) {
             if (onlyItem != null && !onlyItem.equals(item)) continue;
             for (var entry : List.copyOf(data.entries(item).entrySet())) {
                 UUID id = entry.getKey();
@@ -180,9 +195,10 @@ public final class AuditService {
         Report report = new Report(online.size(), offline[0], failedOwners.size(), chunks, blockEntities, entities,
                 session, System.currentTimeMillis() - start);
         ItemLimiter.LOGGER.info("[itemlimiter] Audit{} finished in {} ms: {} online / {} offline players, {} chunks, {} block entities, "
-                        + "{} entities; found={} registered={} voided={} duplicates={} freed={} adjusted={}",
-                onlyItem == null ? "" : " of " + onlyItem, report.millis(), report.onlinePlayers(), report.offlinePlayers(), chunks, blockEntities, entities,
-                session.found, session.registered, session.voided, session.duplicatesRemoved, session.freed, session.adjusted);
+                        + "{} entities; found={} registered={} voided={} duplicates={} freed={} adjusted={} stripped={}",
+                (strip ? " (strip)" : "") + (onlyItem == null ? "" : " of " + onlyItem), report.millis(), report.onlinePlayers(), report.offlinePlayers(), chunks, blockEntities, entities,
+                session.found, session.registered, session.voided, session.duplicatesRemoved, session.freed, session.adjusted,
+                session.stripped);
         return report;
     }
 

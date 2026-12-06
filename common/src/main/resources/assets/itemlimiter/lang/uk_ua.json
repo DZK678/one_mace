@@ -24,6 +24,7 @@
   "itemlimiter.command.set.over": "Увага: уже існує %s — більше за новий ліміт %s. Наявні предмети залишаються; крафт заблоковано, доки кількість не зменшиться.",
   "itemlimiter.command.set.audit": "Перевірка світу: зареєстровано наявних копій: %s, видалено понад ліміт: %s, видалено дублікатів: %s, звільнено зниклих копій: %s.",
   "itemlimiter.command.remove": "Ліміт для %s знято.",
+  "itemlimiter.command.remove.stripped": "Мітку відстеження знято з %s завантажених предметів.",
   "itemlimiter.command.info.header": "%s: %s / %s у світі",
   "itemlimiter.command.info.none": "Немає відстежуваних екземплярів.",
   "itemlimiter.command.info.entry": " • %s ×%s — %s (бачили %s с тому)",

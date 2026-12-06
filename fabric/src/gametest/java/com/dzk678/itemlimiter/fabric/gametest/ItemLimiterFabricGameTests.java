@@ -367,4 +367,88 @@ public final class ItemLimiterFabricGameTests implements FabricGameTest {
         dispose(h, player);
         h.succeed();
     }
+
+    // ---------------------------------------------------------------- creative clone within the limit is kept
+
+    @GameTest(template = EMPTY_STRUCTURE, batch = "il_creative_clone_room")
+    public void creativeCloneWithinLimitGetsFreshId(GameTestHelper h) {
+        reset(Items.GOAT_HORN, 2);
+        ServerPlayer player = h.makeMockServerPlayerInLevel();
+        player.setGameMode(GameType.CREATIVE);
+        ItemStack horn = stamped(Items.GOAT_HORN, 1);
+        UUID original = TrackingIds.get(horn);
+        player.inventoryMenu.getSlot(36).set(horn.copy());
+        check(h, active(Items.GOAT_HORN) == 1, "setup: 1 / 2");
+
+        // Middle-click clone at 1 / 2: kept, under its own UUID.
+        player.connection.handleSetCreativeModeSlot(new ServerboundSetCreativeModeSlotPacket(37, horn.copy()));
+        ItemStack clone = player.inventoryMenu.getSlot(37).getItem();
+        UUID cloneId = TrackingIds.get(clone);
+        check(h, clone.is(Items.GOAT_HORN), "a clone within the limit must be kept");
+        check(h, cloneId != null && !cloneId.equals(original) && LimitManager.isRegistered(clone),
+                "the clone must get a fresh registered UUID, got " + cloneId);
+        check(h, TrackingIds.get(player.inventoryMenu.getSlot(36).getItem()).equals(original), "the original keeps its UUID");
+        check(h, active(Items.GOAT_HORN) == 2, "2 / 2 after cloning, active=" + active(Items.GOAT_HORN));
+
+        // Another clone at 2 / 2: removed, the originals stay.
+        player.connection.handleSetCreativeModeSlot(new ServerboundSetCreativeModeSlotPacket(38, horn.copy()));
+        check(h, player.inventoryMenu.getSlot(38).getItem().isEmpty(), "a clone at the limit must be removed");
+        check(h, player.inventoryMenu.getSlot(36).getItem().is(Items.GOAT_HORN)
+                && player.inventoryMenu.getSlot(37).getItem().is(Items.GOAT_HORN), "existing copies must stay");
+        check(h, active(Items.GOAT_HORN) == 2, "still 2 / 2, active=" + active(Items.GOAT_HORN));
+        dispose(h, player);
+        h.succeed();
+    }
+
+    // ---------------------------------------------------------------- /itemlimit remove, then set again
+
+    @GameTest(template = EMPTY_STRUCTURE, batch = "il_remove_readd")
+    public void reAddingLimitAfterRemoveIgnoresLeftoverIds(GameTestHelper h) {
+        Item item = Items.DISC_FRAGMENT_5;
+        ResourceLocation key = TrackingIds.key(item);
+        var server = h.getLevel().getServer();
+        var source = server.createCommandSourceStack().withSuppressedOutput();
+        var dispatcher = server.getCommands().getDispatcher();
+        LimiterConfig.removeLimit(key);
+        LimitManager.data().clearItem(key);
+        BlockPos chestPos = new BlockPos(1, 2, 1);
+        h.setBlock(chestPos, Blocks.CHEST);
+        ChestBlockEntity chest = (ChestBlockEntity) h.getBlockEntity(chestPos);
+        chest.setItem(0, new ItemStack(item));
+        try {
+            dispatcher.execute("itemlimit set " + key + " 3", source);
+            check(h, active(item) == 1 && LimitManager.isRegistered(chest.getItem(0)), "set: the existing copy is claimed");
+
+            dispatcher.execute("itemlimit remove " + key, source);
+            check(h, TrackingIds.get(chest.getItem(0)) == null, "remove must strip the tracking UUID from loaded copies");
+            check(h, active(item) == 0, "remove clears the ledger");
+
+            // Leftovers remove could not reach (e.g. an unloaded chunk): two stacks sharing one unregistered UUID.
+            UUID stale = UUID.randomUUID();
+            ItemStack a = new ItemStack(item);
+            TrackingIds.set(a, stale);
+            chest.setItem(1, a);
+            chest.setItem(2, a.copy());
+
+            dispatcher.execute("itemlimit set " + key + " 3", source);
+            int kept = 0;
+            java.util.Set<UUID> ids = new java.util.HashSet<>();
+            for (int i = 0; i < 3; i++) {
+                ItemStack s = chest.getItem(i);
+                if (!s.is(item)) continue;
+                kept += s.getCount();
+                check(h, LimitManager.isRegistered(s), "slot " + i + " must be registered");
+                ids.add(TrackingIds.get(s));
+            }
+            check(h, kept == 3, "no copy may be removed as a duplicate, " + kept + " left");
+            check(h, ids.size() == 3, "each unindexed copy gets its own UUID, got " + ids.size());
+            check(h, active(item) == 3, "3 / 3, active=" + active(item));
+        } catch (Exception e) {
+            h.fail("/itemlimit failed: " + e);
+        } finally {
+            LimiterConfig.removeLimit(key);
+            LimitManager.data().clearItem(key);
+        }
+        h.succeed();
+    }
 }

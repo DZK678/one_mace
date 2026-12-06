@@ -16,7 +16,10 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
  * by sending a {@code SetCreativeModeSlot} packet with an empty or different stack. Free whatever tracked UUIDs the
  * overwritten slot held, deep, before vanilla replaces it, then re-check the player (re-claims moved items).
  * <p>
- * If that re-check removed a duplicate (e.g. a middle-click clone) or an excess copy, the client still shows the
+ * A middle-click clone carries the original's tracking UUID: below the limit it is given a fresh UUID and registered,
+ * at the limit the cloned copy (not the original) is removed. See {@code LimitManager#beforeCreativeSlotChange}.
+ * <p>
+ * If either step changed the stack or removed an excess copy, the client still shows the
  * stack it sent: vanilla never updates the menu's remote-slot cache from a creative packet, so
  * {@code broadcastChanges} sees no difference and sends nothing. The whole inventory is re-sent at {@code RETURN}.
  */
@@ -31,8 +34,11 @@ public abstract class ServerGamePacketListenerImplMixin {
     @Inject(method = "handleSetCreativeModeSlot",
             at = @At(value = "INVOKE", target = "Lnet/minecraft/world/inventory/Slot;setByPlayer(Lnet/minecraft/world/item/ItemStack;)V"))
     private void itemlimiter$beforeCreativeOverwrite(ServerboundSetCreativeModeSlotPacket packet, CallbackInfo ci) {
-        LimitManager.beforeCreativeSlotChange(this.player,
-                this.player.inventoryMenu.getSlot(packet.slotNum()).getItem(), packet.itemStack());
+        // May re-stamp a within-limit clone with a fresh UUID or strip an over-limit clone from the packet's stack
+        // (the very instance vanilla places next); either way the client's copy is stale.
+        if (LimitManager.beforeCreativeSlotChange(this.player, packet.slotNum(), packet.itemStack())) {
+            this.itemlimiter$resyncInventory = true;
+        }
     }
 
     @Inject(method = "handleSetCreativeModeSlot",

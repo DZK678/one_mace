@@ -93,9 +93,18 @@ public final class ItemLimitCommand {
 
     private static int remove(CommandContext<CommandSourceStack> ctx) throws CommandSyntaxException {
         ResourceLocation id = ResourceLocationArgument.getId(ctx, "item");
-        if (!LimiterConfig.removeLimit(id)) throw NOT_LIMITED.create(id);
-        ItemLimitSavedData.get(ctx.getSource().getServer()).clearItem(id);
+        if (!LimiterConfig.limits().containsKey(id)) throw NOT_LIMITED.create(id);
+        MinecraftServer server = ctx.getSource().getServer();
+        // Strip the tracking UUIDs while the item still counts as limited (the scanner only visits limited items), so
+        // re-adding a limit later starts from plain items instead of stale UUIDs that look like duplicates.
+        ScanSession s = AuditService.stripForItem(server, id).session();
+        LimiterConfig.removeLimit(id);
+        ItemLimitSavedData.get(server).clearItem(id);
         ctx.getSource().sendSuccess(() -> Component.translatable("itemlimiter.command.remove", id.toString()), true);
+        if (s.stripped > 0) {
+            ctx.getSource().sendSuccess(() -> Component.translatable("itemlimiter.command.remove.stripped", s.stripped)
+                    .withStyle(ChatFormatting.GRAY), true);
+        }
         return 1;
     }
 
