@@ -1,0 +1,28 @@
+{
+  "parent": "minecraft:adventure/root",
+  "display": {
+    "icon": {
+      "id": "minecraft:mace"
+    },
+    "title": {
+      "translate": "advancements.itemlimiter.obtained_limited_item.title"
+    },
+    "description": {
+      "translate": "advancements.itemlimiter.obtained_limited_item.description"
+    },
+    "frame": "challenge",
+    "show_toast": true,
+    "announce_to_chat": true,
+    "hidden": false
+  },
+  "criteria": {
+    "obtained_limited_item": {
+      "trigger": "itemlimiter:obtained_limited_item"
+    }
+  },
+  "requirements": [
+    [
+      "obtained_limited_item"
+    ]
+  ]
+}

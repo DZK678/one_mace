@@ -1,0 +1,36 @@
+{
+  "advancements.itemlimiter.obtained_limited_item.title": "Єдиний у своєму роді",
+  "advancements.itemlimiter.obtained_limited_item.description": "Отримайте предмет, кількість якого обмежена на весь світ",
+
+  "itemlimiter.message.limit_reached": "%s досягнув ліміту для світу (%s). Його не можна скрафтити, доки один із них не буде знищено.",
+  "itemlimiter.message.voided": "Зайвий предмет %s вилучено: у цьому світі може існувати лише %s.",
+  "itemlimiter.message.duplicate": "Дубльований предмет %s вилучено.",
+  "itemlimiter.alert.crafted": "%s створює %s (%s/%s у світі).",
+  "itemlimiter.crafter.vanilla": "Крафтер на %s %s %s",
+  "itemlimiter.crafter.create": "Механічний крафтер",
+
+  "itemlimiter.location.online_player": "%s (у мережі)",
+  "itemlimiter.location.offline_player": "гравець поза мережею %s",
+  "itemlimiter.location.ender_chest": "Скриня Енду гравця %s",
+  "itemlimiter.location.container": "контейнер на %s у %s",
+  "itemlimiter.location.dropped": "викинутий предмет на %s у %s",
+  "itemlimiter.location.entity": "сутність на %s у %s",
+  "itemlimiter.location.crafted": "щойно створено на %s у %s",
+  "itemlimiter.location.unknown": "невідомо",
+
+  "itemlimiter.command.unknown_item": "Невідомий предмет: %s",
+  "itemlimiter.command.not_limited": "Для %s немає ліміту",
+  "itemlimiter.command.set": "Ліміт для %s встановлено: %s (зараз у світі: %s). Збережено в config/itemlimiter.json.",
+  "itemlimiter.command.set.over": "Увага: уже існує %s — більше за новий ліміт %s. Наявні предмети залишаються; крафт заблоковано, доки кількість не зменшиться.",
+  "itemlimiter.command.remove": "Ліміт для %s знято.",
+  "itemlimiter.command.info.header": "%s: %s / %s у світі",
+  "itemlimiter.command.info.none": "Немає відстежуваних екземплярів.",
+  "itemlimiter.command.info.entry": " • %s ×%s — %s (бачили %s с тому)",
+  "itemlimiter.command.info.more": " … і ще %s",
+  "itemlimiter.command.audit.started": "Запуск повної перевірки предметів…",
+  "itemlimiter.command.audit.done": "Перевірку завершено за %s мс: гравців у мережі — %s, поза мережею — %s, чанків — %s, блок-сутностей — %s, сутностей — %s.",
+  "itemlimiter.command.audit.result": "Знайдено обмежених предметів: %s; зареєстровано: %s, вилучено понад ліміт: %s, вилучено дублікатів: %s, звільнено зниклих: %s, виправлено кількостей: %s.",
+  "itemlimiter.command.audit.failed": "Не вдалося прочитати файлів гравців: %s; їхні предмети не звільнено.",
+  "itemlimiter.command.advancement.on": "Досягнення за обмежений предмет увімкнено.",
+  "itemlimiter.command.advancement.off": "Досягнення за обмежений предмет вимкнено."
+}

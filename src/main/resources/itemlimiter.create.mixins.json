@@ -1,0 +1,15 @@
+{
+  "required": false,
+  "minVersion": "0.8",
+  "package": "com.dzk678.itemlimiter.compat.create",
+  "plugin": "com.dzk678.itemlimiter.compat.CreateMixinPlugin",
+  "compatibilityLevel": "JAVA_21",
+  "remap": false,
+  "mixins": [
+    "BasinRecipeMixin",
+    "RecipeGridHandlerMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 0
+  }
+}

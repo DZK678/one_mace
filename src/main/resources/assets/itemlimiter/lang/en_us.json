@@ -1,0 +1,36 @@
+{
+  "advancements.itemlimiter.obtained_limited_item.title": "One of a Kind",
+  "advancements.itemlimiter.obtained_limited_item.description": "Obtain an item whose number is limited across the whole world",
+
+  "itemlimiter.message.limit_reached": "%s has reached its world limit (%s). It can't be crafted until one is destroyed.",
+  "itemlimiter.message.voided": "An extra %s was removed: only %s may exist in this world.",
+  "itemlimiter.message.duplicate": "A duplicated %s was removed.",
+  "itemlimiter.alert.crafted": "%s crafted %s (%s/%s in the world).",
+  "itemlimiter.crafter.vanilla": "A Crafter at %s %s %s",
+  "itemlimiter.crafter.create": "A Mechanical Crafter",
+
+  "itemlimiter.location.online_player": "%s (online)",
+  "itemlimiter.location.offline_player": "offline player %s",
+  "itemlimiter.location.ender_chest": "%s's Ender Chest",
+  "itemlimiter.location.container": "container at %s in %s",
+  "itemlimiter.location.dropped": "dropped item at %s in %s",
+  "itemlimiter.location.entity": "entity at %s in %s",
+  "itemlimiter.location.crafted": "just crafted at %s in %s",
+  "itemlimiter.location.unknown": "unknown",
+
+  "itemlimiter.command.unknown_item": "Unknown item: %s",
+  "itemlimiter.command.not_limited": "%s has no world limit",
+  "itemlimiter.command.set": "World limit for %s set to %s (currently %s in the world). Saved to config/itemlimiter.json.",
+  "itemlimiter.command.set.over": "Warning: %s already exist, more than the new limit of %s. Existing items are kept; crafting stays blocked until the count drops.",
+  "itemlimiter.command.remove": "Removed the world limit for %s.",
+  "itemlimiter.command.info.header": "%s: %s / %s in the world",
+  "itemlimiter.command.info.none": "No tracked instances.",
+  "itemlimiter.command.info.entry": " • %s ×%s — %s (seen %ss ago)",
+  "itemlimiter.command.info.more": " … and %s more",
+  "itemlimiter.command.audit.started": "Running full item audit…",
+  "itemlimiter.command.audit.done": "Audit finished in %s ms: %s online + %s offline players, %s chunks, %s block entities, %s entities.",
+  "itemlimiter.command.audit.result": "Found %s limited items; registered %s, voided %s over the limit, removed %s duplicates, freed %s missing, corrected %s counts.",
+  "itemlimiter.command.audit.failed": "%s player files could not be read; their items were not freed.",
+  "itemlimiter.command.advancement.on": "The limited-item advancement is now enabled.",
+  "itemlimiter.command.advancement.off": "The limited-item advancement is now disabled."
+}

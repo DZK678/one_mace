@@ -1,0 +1,297 @@
+package com.dzk678.itemlimiter.tracking;
+
+import com.dzk678.itemlimiter.ItemLimiter;
+import com.dzk678.itemlimiter.config.LimiterConfig;
+import com.dzk678.itemlimiter.data.ItemLimitSavedData;
+import com.dzk678.itemlimiter.data.TrackedLocation;
+import com.dzk678.itemlimiter.mixin.ChunkMapAccessor;
+import com.mojang.authlib.GameProfile;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.HolderLookup;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.NbtAccounter;
+import net.minecraft.nbt.NbtIo;
+import net.minecraft.nbt.NbtUtils;
+import net.minecraft.nbt.Tag;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ChunkHolder;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.util.datafix.DataFixTypes;
+import net.minecraft.world.Container;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.EquipmentSlot;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.decoration.ItemFrame;
+import net.minecraft.world.entity.item.ItemEntity;
+import net.minecraft.world.entity.npc.InventoryCarrier;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.block.entity.BlockEntity;
+import net.minecraft.world.level.chunk.ChunkAccess;
+import net.minecraft.world.level.chunk.LevelChunk;
+import net.minecraft.world.level.storage.LevelResource;
+import net.neoforged.neoforge.capabilities.Capabilities;
+import net.neoforged.neoforge.items.IItemHandler;
+
+import java.io.IOException;
+import java.nio.file.DirectoryStream;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+
+/**
+ * Deep reconciliation. Never runs per tick: only at server start, for one player on login/logout,
+ * and on demand via {@code /itemlimit audit}.
+ */
+public final class AuditService {
+
+    public record Report(int onlinePlayers, int offlinePlayers, int failedFiles, int chunks, int blockEntities,
+                         int entities, ScanSession session, long millis) {}
+
+    private AuditService() {}
+
+    // ---------------------------------------------------------------- players
+
+    /** Scans an online player's inventory, cursor, 2x2 grid and ender chest. */
+    public static void scanPlayer(ServerPlayer p, ScanSession session, boolean asOffline) {
+        boolean bypass = LimiterConfig.allowCreativeBypass() && p.isCreative();
+        session.setPlayer(asOffline ? null : p, bypass);
+        HolderLookup.Provider reg = p.registryAccess();
+        DeepItemScanner.Visitor v = LimitManager.visitor(session);
+        String name = p.getGameProfile().getName();
+        TrackedLocation inv = asOffline ? TrackedLocation.offlinePlayer(p.getUUID(), name) : TrackedLocation.player(p);
+
+        DeepItemScanner.scanContainer(p.getInventory(), inv, reg, v);
+        ItemStack carried = DeepItemScanner.scanSingle(p.containerMenu.getCarried(), inv, reg, v);
+        if (carried != null) p.containerMenu.setCarried(carried);
+        DeepItemScanner.scanContainer(p.inventoryMenu.getCraftSlots(), inv, reg, v);
+        DeepItemScanner.scanContainer(p.getEnderChestInventory(), TrackedLocation.enderChest(p.getUUID(), name), reg, v);
+        session.setPlayer(null, false);
+    }
+
+    /** Login/logout: claim/void/dedupe this player's items only. Never frees anything (partial view). */
+    public static ScanSession runForPlayer(ServerPlayer player, boolean asOffline) {
+        ScanSession session = new ScanSession();
+        scanPlayer(player, session, asOffline);
+        return session;
+    }
+
+    // ---------------------------------------------------------------- full audit
+
+    public static Report runFull(MinecraftServer server) {
+        long start = System.currentTimeMillis();
+        ScanSession session = new ScanSession();
+        ItemLimitSavedData data = ItemLimitSavedData.get(server);
+
+        // Limits removed from the config while the server was down: forget their ledgers.
+        Map<ResourceLocation, Integer> limits = LimiterConfig.limits();
+        for (ResourceLocation item : data.trackedItems()) {
+            if (!limits.containsKey(item)) data.clearItem(item);
+        }
+        limits.forEach(data::syncLimit);
+
+        // 1. Online players
+        Set<UUID> online = new HashSet<>();
+        for (ServerPlayer p : server.getPlayerList().getPlayers()) {
+            online.add(p.getUUID());
+            scanPlayer(p, session, false);
+        }
+
+        // 2. Offline players (playerdata/*.dat)
+        Set<UUID> failedOwners = new HashSet<>();
+        int[] offline = {0};
+        scanOfflinePlayers(server, session, online, failedOwners, offline);
+
+        // 3. Loaded chunks: block entities, then entities
+        int chunks = 0, blockEntities = 0, entities = 0;
+        for (ServerLevel level : server.getAllLevels()) {
+            for (ChunkHolder holder : ((ChunkMapAccessor) level.getChunkSource().chunkMap).itemlimiter$getChunks()) {
+                ChunkAccess access = holder.getLatestChunk();
+                if (!(access instanceof LevelChunk chunk)) continue;
+                chunks++;
+                for (BlockEntity be : List.copyOf(chunk.getBlockEntities().values())) {
+                    blockEntities++;
+                    scanBlockEntity(level, be, session);
+                }
+            }
+            List<Entity> all = new ArrayList<>();
+            level.getAllEntities().forEach(all::add);
+            for (Entity e : all) {
+                if (e instanceof Player || e.isRemoved()) continue;
+                entities++;
+                scanEntity(level, e, session);
+            }
+        }
+
+        // 4. Reconcile: free UUIDs that are gone from places we fully inspected.
+        for (ResourceLocation item : data.trackedItems()) {
+            for (var entry : List.copyOf(data.entries(item).entrySet())) {
+                UUID id = entry.getKey();
+                ItemLimitSavedData.Tracked t = entry.getValue();
+                TrackedLocation loc = t.location();
+                boolean covered = loc.coveredByFullAudit(server) && !(loc.isPlayerBound() && failedOwners.contains(loc.owner()));
+                if (!covered) continue;
+                if (!session.present.contains(id)) {
+                    data.remove(id);
+                    session.freed++;
+                    ItemLimiter.LOGGER.info("[itemlimiter] Audit: {} id={} no longer exists (last seen {}); slot freed",
+                            item, id, loc.describe().getString());
+                } else {
+                    int seen = session.seenCounts.getOrDefault(id, 0);
+                    if (seen > 0 && seen < t.count() && !session.presenceOnlyIds.contains(id)) {
+                        data.setCount(id, seen); // part of a stack was consumed
+                        session.adjusted++;
+                    }
+                }
+            }
+        }
+        data.setDirty();
+        Report report = new Report(online.size(), offline[0], failedOwners.size(), chunks, blockEntities, entities,
+                session, System.currentTimeMillis() - start);
+        ItemLimiter.LOGGER.info("[itemlimiter] Audit finished in {} ms: {} online / {} offline players, {} chunks, {} block entities, "
+                        + "{} entities; found={} registered={} voided={} duplicates={} freed={} adjusted={}",
+                report.millis(), report.onlinePlayers(), report.offlinePlayers(), chunks, blockEntities, entities,
+                session.found, session.registered, session.voided, session.duplicatesRemoved, session.freed, session.adjusted);
+        return report;
+    }
+
+    private static void scanOfflinePlayers(MinecraftServer server, ScanSession session, Set<UUID> online,
+                                           Set<UUID> failedOwners, int[] counter) {
+        Path dir = server.getWorldPath(LevelResource.PLAYER_DATA_DIR);
+        if (!Files.isDirectory(dir)) return;
+        HolderLookup.Provider reg = server.registryAccess();
+        DeepItemScanner.Visitor v = LimitManager.visitor(session);
+        try (DirectoryStream<Path> files = Files.newDirectoryStream(dir, "*.dat")) {
+            for (Path file : files) {
+                String fileName = file.getFileName().toString();
+                UUID id;
+                try {
+                    id = UUID.fromString(fileName.substring(0, fileName.length() - 4));
+                } catch (IllegalArgumentException e) {
+                    continue;
+                }
+                if (online.contains(id)) continue;
+                counter[0]++;
+                try {
+                    CompoundTag tag = NbtIo.readCompressed(file, NbtAccounter.unlimitedHeap());
+                    tag = DataFixTypes.PLAYER.updateToCurrentVersion(server.getFixerUpper(), tag, NbtUtils.getDataVersion(tag, -1));
+                    String name = profileName(server, id);
+                    boolean changed = false;
+                    for (String key : List.copyOf(tag.getAllKeys())) {
+                        Tag child = tag.get(key);
+                        if (!(child instanceof CompoundTag) && !(child instanceof net.minecraft.nbt.ListTag)) continue;
+                        TrackedLocation loc = key.equals("EnderItems")
+                                ? TrackedLocation.enderChest(id, name)
+                                : TrackedLocation.offlinePlayer(id, name);
+                        CompoundTag wrapper = new CompoundTag();
+                        wrapper.put("v", child);
+                        if (DeepItemScanner.scanNbt(wrapper, loc, reg, v)) {
+                            changed = true;
+                            if (wrapper.contains("v")) tag.put(key, wrapper.get("v"));
+                            else tag.remove(key);
+                        }
+                    }
+                    if (changed) writePlayerFile(file, NbtUtils.addCurrentDataVersion(tag));
+                } catch (Exception ex) {
+                    failedOwners.add(id);
+                    ItemLimiter.LOGGER.warn("[itemlimiter] Could not audit player file {}", file, ex);
+                }
+            }
+        } catch (IOException ex) {
+            ItemLimiter.LOGGER.error("[itemlimiter] Could not list {}", dir, ex);
+        }
+    }
+
+    private static void writePlayerFile(Path file, CompoundTag tag) throws IOException {
+        Path tmp = file.resolveSibling(file.getFileName() + ".itemlimiter.tmp");
+        NbtIo.writeCompressed(tag, tmp);
+        Files.move(tmp, file, StandardCopyOption.REPLACE_EXISTING);
+    }
+
+    private static String profileName(MinecraftServer server, UUID id) {
+        var cache = server.getProfileCache();
+        return cache == null ? null : cache.get(id).map(GameProfile::getName).orElse(null);
+    }
+
+    // ---------------------------------------------------------------- world
+
+    static void scanBlockEntity(ServerLevel level, BlockEntity be, ScanSession session) {
+        HolderLookup.Provider reg = level.registryAccess();
+        DeepItemScanner.Visitor v = LimitManager.visitor(session);
+        BlockPos pos = be.getBlockPos();
+        ResourceLocation type = BuiltInRegistries.BLOCK_ENTITY_TYPE.getKey(be.getType());
+        TrackedLocation loc = TrackedLocation.container(level, pos, type == null ? "?" : type.toString());
+        if (be instanceof Container container) {
+            DeepItemScanner.scanContainer(container, loc, reg, v);
+            return;
+        }
+        IItemHandler handler = level.getCapability(Capabilities.ItemHandler.BLOCK, pos, be.getBlockState(), be, null);
+        if (handler != null) {
+            DeepItemScanner.scanHandler(handler, loc, reg, v);
+        }
+        // Items not exposed through Container/capability (e.g. Create belts, displays): presence-only NBT pass,
+        // so such items are not wrongly freed. Never rewritten - arbitrary block entity NBT is not safe to edit.
+        CompoundTag nbt;
+        try {
+            nbt = be.saveWithoutMetadata(reg);
+        } catch (Exception ex) {
+            return;
+        }
+        session.presenceOnly = true;
+        try {
+            DeepItemScanner.scanNbt(nbt, loc, reg, v);
+        } finally {
+            session.presenceOnly = false;
+        }
+    }
+
+    static void scanEntity(ServerLevel level, Entity e, ScanSession session) {
+        HolderLookup.Provider reg = level.registryAccess();
+        DeepItemScanner.Visitor v = LimitManager.visitor(session);
+        BlockPos pos = e.blockPosition();
+        if (e instanceof ItemEntity item) {
+            ItemStack r = DeepItemScanner.scanSingle(item.getItem(), TrackedLocation.dropped(level, pos), reg, v);
+            if (r != null) {
+                if (r.isEmpty()) item.discard();
+                else item.setItem(r);
+            }
+            return;
+        }
+        ResourceLocation typeId = BuiltInRegistries.ENTITY_TYPE.getKey(e.getType());
+        TrackedLocation loc = TrackedLocation.entity(level, pos, typeId.toString());
+        boolean handled = false;
+        if (e instanceof ItemFrame frame) {
+            handled = true;
+            ItemStack r = DeepItemScanner.scanSingle(frame.getItem(), loc, reg, v);
+            if (r != null) frame.setItem(r, false);
+        }
+        if (e instanceof Container container) {
+            handled = true;
+            DeepItemScanner.scanContainer(container, loc, reg, v);
+        }
+        if (e instanceof InventoryCarrier carrier) {
+            handled = true;
+            DeepItemScanner.scanContainer(carrier.getInventory(), loc, reg, v);
+        }
+        if (e instanceof LivingEntity living) {
+            handled = true;
+            for (EquipmentSlot slot : EquipmentSlot.values()) {
+                ItemStack r = DeepItemScanner.scanSingle(living.getItemBySlot(slot), loc, reg, v);
+                if (r != null) living.setItemSlot(slot, r);
+            }
+        }
+        if (!handled) {
+            IItemHandler handler = e.getCapability(Capabilities.ItemHandler.ENTITY, null);
+            if (handler != null) DeepItemScanner.scanHandler(handler, loc, reg, v);
+        }
+    }
+}
