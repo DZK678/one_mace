@@ -90,16 +90,35 @@ public final class AuditService {
     // ---------------------------------------------------------------- full audit
 
     public static Report runFull(MinecraftServer server) {
+        return run(server, null);
+    }
+
+    /**
+     * Same sweep as {@link #runFull}, but only for one limited item (used by {@code /itemlimit set}): pre-existing
+     * copies of it are stamped and registered up to the limit, untracked copies over the limit and duplicated copies
+     * are removed, and ledger entries for copies that are gone are freed. Other items are not touched.
+     */
+    public static Report runForItem(MinecraftServer server, ResourceLocation item) {
+        return run(server, item);
+    }
+
+    private static Report run(MinecraftServer server, @Nullable ResourceLocation onlyItem) {
         long start = System.currentTimeMillis();
         ScanSession session = new ScanSession();
+        session.onlyItem = onlyItem;
         ItemLimitSavedData data = ItemLimitSavedData.get(server);
 
-        // Limits removed from the config while the server was down: forget their ledgers.
         Map<ResourceLocation, Integer> limits = LimiterConfig.limits();
-        for (ResourceLocation item : data.trackedItems()) {
-            if (!limits.containsKey(item)) data.clearItem(item);
+        if (onlyItem == null) {
+            // Limits removed from the config while the server was down: forget their ledgers.
+            for (ResourceLocation item : data.trackedItems()) {
+                if (!limits.containsKey(item)) data.clearItem(item);
+            }
+            limits.forEach(data::syncLimit);
+        } else {
+            Integer limit = limits.get(onlyItem);
+            if (limit != null) data.syncLimit(onlyItem, limit);
         }
-        limits.forEach(data::syncLimit);
 
         // 1. Online players
         Set<UUID> online = new HashSet<>();
@@ -136,6 +155,7 @@ public final class AuditService {
 
         // 4. Reconcile: free UUIDs that are gone from places we fully inspected.
         for (ResourceLocation item : data.trackedItems()) {
+            if (onlyItem != null && !onlyItem.equals(item)) continue;
             for (var entry : List.copyOf(data.entries(item).entrySet())) {
                 UUID id = entry.getKey();
                 ItemLimitSavedData.Tracked t = entry.getValue();
@@ -159,9 +179,9 @@ public final class AuditService {
         data.setDirty();
         Report report = new Report(online.size(), offline[0], failedOwners.size(), chunks, blockEntities, entities,
                 session, System.currentTimeMillis() - start);
-        ItemLimiter.LOGGER.info("[itemlimiter] Audit finished in {} ms: {} online / {} offline players, {} chunks, {} block entities, "
+        ItemLimiter.LOGGER.info("[itemlimiter] Audit{} finished in {} ms: {} online / {} offline players, {} chunks, {} block entities, "
                         + "{} entities; found={} registered={} voided={} duplicates={} freed={} adjusted={}",
-                report.millis(), report.onlinePlayers(), report.offlinePlayers(), chunks, blockEntities, entities,
+                onlyItem == null ? "" : " of " + onlyItem, report.millis(), report.onlinePlayers(), report.offlinePlayers(), chunks, blockEntities, entities,
                 session.found, session.registered, session.voided, session.duplicatesRemoved, session.freed, session.adjusted);
         return report;
     }

@@ -3,6 +3,7 @@ package com.dzk678.itemlimiter.command;
 import com.dzk678.itemlimiter.config.LimiterConfig;
 import com.dzk678.itemlimiter.data.ItemLimitSavedData;
 import com.dzk678.itemlimiter.tracking.AuditService;
+import com.dzk678.itemlimiter.tracking.ScanSession;
 import com.mojang.brigadier.CommandDispatcher;
 import com.mojang.brigadier.arguments.BoolArgumentType;
 import com.mojang.brigadier.arguments.IntegerArgumentType;
@@ -18,6 +19,7 @@ import net.minecraft.commands.arguments.ResourceLocationArgument;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.server.MinecraftServer;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 
@@ -69,11 +71,19 @@ public final class ItemLimitCommand {
         Item item = item(ctx, id);
         int max = IntegerArgumentType.getInteger(ctx, "max_count");
         LimiterConfig.setLimit(id, max);
-        ItemLimitSavedData data = ItemLimitSavedData.get(ctx.getSource().getServer());
+        MinecraftServer server = ctx.getSource().getServer();
+        ItemLimitSavedData data = ItemLimitSavedData.get(server);
         data.syncLimit(id, max);
+        // Copies that existed before the limit (never stamped) are claimed or removed right away, so the reported
+        // count is the real one rather than 0 until the next audit.
+        ScanSession s = AuditService.runForItem(server, id).session();
         int active = data.activeCount(id);
         ctx.getSource().sendSuccess(() -> Component.translatable("itemlimiter.command.set",
                 new ItemStack(item).getHoverName(), max, active), true);
+        if (s.registered > 0 || s.voided > 0 || s.duplicatesRemoved > 0 || s.freed > 0) {
+            ctx.getSource().sendSuccess(() -> Component.translatable("itemlimiter.command.set.audit",
+                    s.registered, s.voided, s.duplicatesRemoved, s.freed).withStyle(ChatFormatting.GRAY), true);
+        }
         if (active > max) {
             ctx.getSource().sendSuccess(() -> Component.translatable("itemlimiter.command.set.over", active, max)
                     .withStyle(ChatFormatting.YELLOW), false);

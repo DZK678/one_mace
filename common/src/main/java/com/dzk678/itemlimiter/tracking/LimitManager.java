@@ -159,6 +159,7 @@ public final class LimitManager {
         if (limit < 0) return false;
         ItemLimitSavedData data = data();
         ResourceLocation key = TrackingIds.key(item);
+        if (session.onlyItem != null && !session.onlyItem.equals(key)) return false;
         long now = server.overworld().getGameTime();
         UUID id = TrackingIds.get(stack);
         session.found++;
@@ -283,9 +284,16 @@ public final class LimitManager {
         });
     }
 
-    /** After a creative slot write: re-check the player's items at once (re-claim moved items, void dupes). */
-    public static void afterCreativeSlotChange(ServerPlayer player) {
-        if (server != null && LimiterConfig.hasAnyLimits()) AuditService.runForPlayer(player, false);
+    /**
+     * After a creative slot write: re-check the player's items at once (re-claim moved items, void dupes).
+     *
+     * @return true if the check changed the player's items (voided an excess or duplicated copy, or stamped a new
+     *         UUID), so the client's copy of the inventory is stale and must be re-sent
+     */
+    public static boolean afterCreativeSlotChange(ServerPlayer player) {
+        if (server == null || !LimiterConfig.hasAnyLimits()) return false;
+        ScanSession s = AuditService.runForPlayer(player, false);
+        return s.voided > 0 || s.duplicatesRemoved > 0 || s.registered > 0;
     }
 
     // ---------------------------------------------------------------- feedback

@@ -1,5 +1,6 @@
 plugins {
     id 'fabric-loom'
+    id 'me.modmuss50.mod-publish-plugin'
 }
 
 configurations {
@@ -93,5 +94,35 @@ loom {
             runDir 'build/gametest'
             source sourceSets.gametest
         }
+    }
+}
+
+// ---------------------------------------------------------------- publishing (./gradlew publishMods)
+publishMods {
+    file = tasks.named('remapJar', AbstractArchiveTask).flatMap { it.archiveFile }
+    changelog = providers.fileContents(rootProject.layout.projectDirectory.file('CHANGELOG.md')).asText
+    type = STABLE
+    displayName = "${mod_name} ${mod_version} (Fabric ${minecraft_version})"
+    version = "${mod_version}+${minecraft_version}-fabric"
+    modLoaders.add('fabric')
+    // ./gradlew publishMods -PpublishDryRun=true : builds and validates everything, uploads nothing.
+    dryRun = providers.gradleProperty('publishDryRun').map { it.toBoolean() }.orElse(false)
+
+    modrinth {
+        accessToken = rootProject.publishSecret('MODRINTH_TOKEN')
+        projectId = rootProject.publishSecret('MODRINTH_PROJECT_ID')
+        minecraftVersions.add(minecraft_version)
+        requires('fabric-api')
+        optional('create-fabric')
+    }
+
+    curseforge {
+        accessToken = rootProject.publishSecret('CURSEFORGE_TOKEN')
+        projectId = rootProject.publishSecret('CURSEFORGE_PROJECT_ID')
+        minecraftVersions.add(minecraft_version)
+        javaVersions.add(JavaVersion.VERSION_21)
+        serverRequired = true
+        requires('fabric-api')
+        optional('create-fabric')
     }
 }

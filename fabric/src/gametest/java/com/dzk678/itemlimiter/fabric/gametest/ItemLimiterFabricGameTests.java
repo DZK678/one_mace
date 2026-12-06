@@ -1,5 +1,18 @@
 package com.dzk678.itemlimiter.fabric.gametest;
 
+import java.util.ArrayList;
+import java.nio.file.Path;
+import java.nio.file.Files;
+import net.minecraft.world.level.storage.LevelResource;
+import net.minecraft.world.level.block.entity.ChestBlockEntity;
+import net.minecraft.network.chat.contents.TranslatableContents;
+import net.minecraft.network.chat.Component;
+import net.minecraft.nbt.Tag;
+import net.minecraft.nbt.NbtUtils;
+import net.minecraft.nbt.NbtIo;
+import net.minecraft.nbt.NbtAccounter;
+import net.minecraft.nbt.ListTag;
+import net.minecraft.commands.CommandSource;
 import com.dzk678.itemlimiter.config.LimiterConfig;
 import com.dzk678.itemlimiter.data.ItemLimitSavedData;
 import com.dzk678.itemlimiter.data.TrackedLocation;
@@ -255,6 +268,102 @@ public final class ItemLimiterFabricGameTests implements FabricGameTest {
             h.fail("/clear failed: " + e.getMessage());
         }
         check(h, active(Items.DRAGON_HEAD) == 0, "/clear must free the slot");
+        dispose(h, player);
+        h.succeed();
+    }
+
+    // ---------------------------------------------------------------- /itemlimit set reconciles at once
+
+    @GameTest(template = EMPTY_STRUCTURE, batch = "il_set_reconcile")
+    public void setCommandReconcilesPreExistingItems(GameTestHelper h) {
+        Item item = Items.ENCHANTED_GOLDEN_APPLE;
+        ResourceLocation key = TrackingIds.key(item);
+        var server = h.getLevel().getServer();
+        LimiterConfig.removeLimit(key);
+        LimitManager.data().clearItem(key);
+
+        // Four copies that existed before any limit: never stamped, not in the ledger.
+        BlockPos chestPos = new BlockPos(1, 2, 1);
+        h.setBlock(chestPos, Blocks.CHEST);
+        ChestBlockEntity chest = (ChestBlockEntity) h.getBlockEntity(chestPos);
+        chest.setItem(0, new ItemStack(item));
+        chest.setItem(1, new ItemStack(item));
+        h.spawnItem(item, 3, 2, 3);
+        UUID offlineId = UUID.randomUUID();
+        Path playerFile = server.getWorldPath(LevelResource.PLAYER_DATA_DIR).resolve(offlineId + ".dat");
+        try {
+            CompoundTag slot = (CompoundTag) new ItemStack(item).save(server.registryAccess(), new CompoundTag());
+            slot.putByte("Slot", (byte) 0);
+            ListTag inventory = new ListTag();
+            inventory.add(slot);
+            CompoundTag playerTag = new CompoundTag();
+            playerTag.put("Inventory", inventory);
+            Files.createDirectories(playerFile.getParent());
+            NbtIo.writeCompressed(NbtUtils.addCurrentDataVersion(playerTag), playerFile);
+            check(h, active(item) == 0, "setup: nothing tracked yet");
+
+            List<Component> messages = new ArrayList<>();
+            CommandSource collector = new CommandSource() {
+                @Override public void sendSystemMessage(Component c) { messages.add(c); }
+                @Override public boolean acceptsSuccess() { return true; }
+                @Override public boolean acceptsFailure() { return true; }
+                @Override public boolean shouldInformAdmins() { return false; }
+            };
+            server.getCommands().getDispatcher().execute("itemlimit set " + key + " 2",
+                    server.createCommandSourceStack().withSource(collector));
+
+            check(h, active(item) == 2, "set must register pre-existing copies up to the limit, active=" + active(item));
+            Integer reported = messages.stream()
+                    .filter(m -> m.getContents() instanceof TranslatableContents t && t.getKey().equals("itemlimiter.command.set"))
+                    .map(m -> ((TranslatableContents) m.getContents()).getArgs()[2])
+                    .map(a -> (Integer) a).findFirst().orElse(null);
+            check(h, reported != null && reported == 2, "confirmation must report the post-audit count, got " + reported);
+
+            int remaining = 0;
+            for (int i = 0; i < chest.getContainerSize(); i++) {
+                ItemStack s = chest.getItem(i);
+                if (s.is(item)) {
+                    remaining += s.getCount();
+                    check(h, LimitManager.isRegistered(s), "kept chest copy must be stamped and registered");
+                }
+            }
+            for (ItemEntity e : h.getEntities(EntityType.ITEM)) {
+                if (!e.isRemoved() && e.getItem().is(item)) {
+                    remaining += e.getItem().getCount();
+                    check(h, LimitManager.isRegistered(e.getItem()), "kept dropped copy must be stamped and registered");
+                }
+            }
+            ListTag saved = NbtIo.readCompressed(playerFile, NbtAccounter.unlimitedHeap()).getList("Inventory", Tag.TAG_COMPOUND);
+            for (int i = 0; i < saved.size(); i++) {
+                if (saved.getCompound(i).getString("id").equals(key.toString())) remaining++;
+            }
+            check(h, remaining == 2, "copies over the limit must be removed, " + remaining + " left");
+        } catch (Exception e) {
+            h.fail("/itemlimit set failed: " + e);
+        } finally {
+            try {
+                Files.deleteIfExists(playerFile);
+            } catch (java.io.IOException ignored) {
+            }
+        }
+        h.succeed();
+    }
+
+    // ---------------------------------------------------------------- creative clone (middle-click) is removed
+
+    @GameTest(template = EMPTY_STRUCTURE, batch = "il_creative_clone")
+    public void creativeCloneIsRemoved(GameTestHelper h) {
+        reset(Items.SPYGLASS, 1);
+        ServerPlayer player = h.makeMockServerPlayerInLevel();
+        player.setGameMode(GameType.CREATIVE);
+        ItemStack spyglass = stamped(Items.SPYGLASS, 1);
+        player.inventoryMenu.getSlot(36).set(spyglass.copy());
+        // Middle-click pick block / clone: the client writes an exact copy into another hotbar slot.
+        player.connection.handleSetCreativeModeSlot(new ServerboundSetCreativeModeSlotPacket(37, spyglass.copy()));
+        int copies = 0;
+        for (ItemStack s : player.getInventory().items) if (s.is(Items.SPYGLASS)) copies += s.getCount();
+        check(h, copies == 1 && active(Items.SPYGLASS) == 1, "the clone must be removed, copies=" + copies);
+        check(h, player.inventoryMenu.getSlot(36).getItem().is(Items.SPYGLASS), "the original must stay");
         dispose(h, player);
         h.succeed();
     }

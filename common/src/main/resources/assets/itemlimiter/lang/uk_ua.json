@@ -22,6 +22,7 @@
   "itemlimiter.command.not_limited": "Для %s немає ліміту",
   "itemlimiter.command.set": "Ліміт для %s встановлено: %s (зараз у світі: %s). Збережено в config/itemlimiter.json.",
   "itemlimiter.command.set.over": "Увага: уже існує %s — більше за новий ліміт %s. Наявні предмети залишаються; крафт заблоковано, доки кількість не зменшиться.",
+  "itemlimiter.command.set.audit": "Перевірка світу: зареєстровано наявних копій: %s, видалено понад ліміт: %s, видалено дублікатів: %s, звільнено зниклих копій: %s.",
   "itemlimiter.command.remove": "Ліміт для %s знято.",
   "itemlimiter.command.info.header": "%s: %s / %s у світі",
   "itemlimiter.command.info.none": "Немає відстежуваних екземплярів.",

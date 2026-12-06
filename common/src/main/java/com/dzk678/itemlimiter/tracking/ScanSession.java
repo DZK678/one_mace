@@ -1,5 +1,6 @@
 package com.dzk678.itemlimiter.tracking;
 
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerPlayer;
 import org.jetbrains.annotations.Nullable;
 
@@ -24,6 +25,9 @@ public final class ScanSession {
     boolean bypass;
     /** Presence-only mode: record which UUIDs exist but never claim/void/count (used for raw block-entity NBT). */
     boolean presenceOnly;
+    /** When set, only this item is examined; stacks of every other limited item are left alone. */
+    @Nullable
+    ResourceLocation onlyItem;
 
     final Map<UUID, Integer> seenCounts = new HashMap<>();
     final Set<UUID> present = new HashSet<>();

@@ -22,6 +22,7 @@
   "itemlimiter.command.not_limited": "%s has no world limit",
   "itemlimiter.command.set": "World limit for %s set to %s (currently %s in the world). Saved to config/itemlimiter.json.",
   "itemlimiter.command.set.over": "Warning: %s already exist, more than the new limit of %s. Existing items are kept; crafting stays blocked until the count drops.",
+  "itemlimiter.command.set.audit": "World scan: %s existing copies registered, %s removed over the limit, %s duplicates removed, %s missing copies freed.",
   "itemlimiter.command.remove": "Removed the world limit for %s.",
   "itemlimiter.command.info.header": "%s: %s / %s in the world",
   "itemlimiter.command.info.none": "No tracked instances.",

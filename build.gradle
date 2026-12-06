@@ -4,6 +4,32 @@ plugins {
     id 'base'
     id 'net.neoforged.moddev' version '2.0.149' apply false
     id 'fabric-loom' version '1.15.5' apply false
+    id 'me.modmuss50.mod-publish-plugin' version '2.2.1' apply false
+}
+
+// ---------------------------------------------------------------- publishing secrets
+// MODRINTH_TOKEN, MODRINTH_PROJECT_ID, CURSEFORGE_TOKEN, CURSEFORGE_PROJECT_ID are read lazily, in this order, from
+// -P / ~/.gradle/gradle.properties, the environment, then a git-ignored .env file in the repository root.
+// Nothing is required to configure or build: only the publish tasks fail when a value is missing.
+def dotEnv = providers.fileContents(layout.projectDirectory.file('.env')).asText.map { String text ->
+    Map<String, String> vars = [:]
+    text.readLines().each { String line ->
+        String l = line.trim()
+        if (l.isEmpty() || l.startsWith('#') || !l.contains('=')) return
+        if (l.startsWith('export ')) l = l.substring(7).trim()
+        int eq = l.indexOf('=')
+        String value = l.substring(eq + 1).trim()
+        if (value.length() >= 2 && (value[0] == '"' || value[0] == "'") && value[-1] == value[0]) {
+            value = value.substring(1, value.length() - 1)
+        }
+        vars[l.substring(0, eq).trim()] = value
+    }
+    vars
+}.orElse([:])
+ext.publishSecret = { String name ->
+    providers.gradleProperty(name)
+            .orElse(providers.environmentVariable(name))
+            .orElse(dotEnv.map { Map<String, String> vars -> vars[name] ?: null })
 }
 
 subprojects {

@@ -101,6 +101,30 @@ Requires JDK 21. The project is a multi-loader Gradle build with Mojang mappings
 ./gradlew :neoforge:runClient                           # or :fabric:runClient
 ```
 
+## Publishing to Modrinth and CurseForge
+
+Releases are uploaded with [mod-publish-plugin](https://modmuss50.github.io/mod-publish-plugin/). One command
+publishes both jars (NeoForge and Fabric, Minecraft 1.21.1, release channel), with `CHANGELOG.md` as the changelog:
+
+```bash
+./gradlew build publishMods                          # upload both jars
+./gradlew build publishMods -PpublishDryRun=true     # validate everything, upload nothing
+```
+
+| Variable | Description |
+|---|---|
+| `MODRINTH_TOKEN` | Modrinth personal access token (scope: create versions) |
+| `MODRINTH_PROJECT_ID` | Modrinth project ID or slug |
+| `CURSEFORGE_TOKEN` | CurseForge API token |
+| `CURSEFORGE_PROJECT_ID` | Numeric CurseForge project ID |
+
+Each value is read from a Gradle property (`-PMODRINTH_TOKEN=…` or `~/.gradle/gradle.properties`), then an
+environment variable, then a `.env` file in the repository root (`KEY=value` per line; `.env` is git-ignored, never
+commit tokens). None are needed for `./gradlew build`; only the publish tasks fail when one is missing.
+
+Declared dependencies: Fabric API is **required** on Fabric; Create is **optional** on both loaders
+(`create` on NeoForge, `create-fabric` on Fabric).
+
 ## License
 
 [MIT](LICENSE) © DZK678

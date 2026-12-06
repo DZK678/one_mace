@@ -2,6 +2,7 @@ plugins {
     id 'java-library'
     id 'idea'
     id 'net.neoforged.moddev'
+    id 'me.modmuss50.mod-publish-plugin'
 }
 
 // In-world GameTests (./gradlew :neoforge:runGameTestServer). Not part of the release jar.
@@ -107,3 +108,31 @@ var generateModMetadata = tasks.register('generateModMetadata', ProcessResources
 }
 sourceSets.main.resources.srcDir generateModMetadata
 neoForge.ideSyncTask generateModMetadata
+
+// ---------------------------------------------------------------- publishing (./gradlew publishMods)
+publishMods {
+    file = tasks.named('jar', Jar).flatMap { it.archiveFile }
+    changelog = providers.fileContents(rootProject.layout.projectDirectory.file('CHANGELOG.md')).asText
+    type = STABLE
+    displayName = "${mod_name} ${mod_version} (NeoForge ${minecraft_version})"
+    version = "${mod_version}+${minecraft_version}-neoforge"
+    modLoaders.add('neoforge')
+    // ./gradlew publishMods -PpublishDryRun=true : builds and validates everything, uploads nothing.
+    dryRun = providers.gradleProperty('publishDryRun').map { it.toBoolean() }.orElse(false)
+
+    modrinth {
+        accessToken = rootProject.publishSecret('MODRINTH_TOKEN')
+        projectId = rootProject.publishSecret('MODRINTH_PROJECT_ID')
+        minecraftVersions.add(minecraft_version)
+        optional('create')
+    }
+
+    curseforge {
+        accessToken = rootProject.publishSecret('CURSEFORGE_TOKEN')
+        projectId = rootProject.publishSecret('CURSEFORGE_PROJECT_ID')
+        minecraftVersions.add(minecraft_version)
+        javaVersions.add(JavaVersion.VERSION_21)
+        serverRequired = true
+        optional('create')
+    }
+}
