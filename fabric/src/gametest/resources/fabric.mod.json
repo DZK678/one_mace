@@ -1,0 +1,16 @@
+{
+  "schemaVersion": 1,
+  "id": "itemlimiter_gametest",
+  "version": "1.0.0",
+  "name": "Global Item Limiter GameTests",
+  "environment": "*",
+  "entrypoints": {
+    "fabric-gametest": [
+      "com.dzk678.itemlimiter.fabric.gametest.ItemLimiterFabricGameTests"
+    ]
+  },
+  "depends": {
+    "itemlimiter": "*",
+    "fabric-gametest-api-v1": "*"
+  }
+}

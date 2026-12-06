@@ -1,0 +1,97 @@
+plugins {
+    id 'fabric-loom'
+}
+
+configurations {
+    commonJava { canBeResolved = true }
+    commonResources { canBeResolved = true }
+}
+
+dependencies {
+    minecraft "com.mojang:minecraft:${minecraft_version}"
+    mappings loom.officialMojangMappings()
+    modImplementation "net.fabricmc:fabric-loader:${fabric_loader_version}"
+    modImplementation "net.fabricmc.fabric-api:fabric-api:${fabric_api_version}"
+    compileOnly 'org.jetbrains:annotations:24.1.0'
+
+    commonJava project(path: ':common', configuration: 'commonJava')
+    commonResources project(path: ':common', configuration: 'commonResources')
+}
+
+loom {
+    // Loom remaps mixin targets directly in the bytecode (no refmap). Mixins that target several classes must not
+    // share a method selector whose intermediary names differ per class (see ShapedRecipeMixin).
+    runs {
+        client {
+            client()
+            configName = 'Fabric Client'
+            ideConfigGenerated(true)
+            runDir('run')
+        }
+        server {
+            server()
+            configName = 'Fabric Server'
+            ideConfigGenerated(true)
+            runDir('run')
+        }
+    }
+}
+
+tasks.named('compileJava', JavaCompile) {
+    dependsOn configurations.commonJava
+    source configurations.commonJava
+}
+
+tasks.named('processResources', ProcessResources) {
+    dependsOn configurations.commonResources
+    from configurations.commonResources
+
+    var replaceProperties = [
+            mod_id                   : mod_id,
+            mod_name                 : mod_name,
+            mod_version              : mod_version,
+            mod_license              : mod_license,
+            mod_author               : mod_author,
+            mod_description          : mod_description,
+            mod_homepage             : mod_homepage,
+            mod_issues               : mod_issues,
+            minecraft_version        : minecraft_version,
+            fabric_loader_min_version: fabric_loader_min_version,
+    ]
+    inputs.properties replaceProperties
+    filesMatching('fabric.mod.json') {
+        expand replaceProperties
+    }
+}
+
+// The dev jar (`-dev` classifier) is not a release artifact; remapJar is.
+
+// ---------------------------------------------------------------- GameTests (not shipped)
+// ./gradlew :fabric:runGametest  runs src/gametest on a headless Fabric server and exits non-zero on failure.
+sourceSets {
+    gametest {
+        compileClasspath += sourceSets.main.compileClasspath + sourceSets.main.output
+        runtimeClasspath += sourceSets.main.runtimeClasspath + sourceSets.main.output
+    }
+}
+
+loom {
+    mods {
+        "${mod_id}" {
+            sourceSet sourceSets.main
+        }
+        "${mod_id}_gametest" {
+            sourceSet sourceSets.gametest
+        }
+    }
+    runs {
+        gametest {
+            server()
+            configName = 'Fabric GameTest'
+            vmArg '-Dfabric-api.gametest'
+            vmArg "-Dfabric-api.gametest.report-file=${project.layout.buildDirectory.file('gametest/junit.xml').get().asFile}"
+            runDir 'build/gametest'
+            source sourceSets.gametest
+        }
+    }
+}

@@ -2,7 +2,11 @@
 
 Set world-wide quantity limits for any item. By default, only **one Mace** can exist per world.
 
-**Minecraft 1.21.1 · NeoForge** · Server-side logic · Works with or without **Create 6**
+**Minecraft 1.21.1 · NeoForge and Fabric** · Server-side logic · Works with or without **Create 6**
+
+One codebase, two jars: use `itemlimiter-neoforge-1.21.1-<version>.jar` on NeoForge (21.1.1+) and
+`itemlimiter-fabric-1.21.1-<version>.jar` on Fabric (Loader 0.16+ with [Fabric API](https://modrinth.com/mod/fabric-api)).
+No other library mods are needed.
 
 ## Features
 
@@ -13,7 +17,8 @@ Set world-wide quantity limits for any item. By default, only **one Mace** can e
 - **Lightweight tracking:** each limited item gets a unique ID that is recorded in a per-world ledger.
   Checks are constant-time; the mod never scans the world every tick.
 - **Slots free up automatically** when a tracked item is destroyed: lava, fire, cactus, explosions, despawning,
-  the void, `/kill`, tool breakage and `/clear`. This includes items inside shulker boxes, bundles and backpacks.
+  the void, `/kill`, tool breakage, Curse of Vanishing, `/clear` and deleting it in the creative inventory.
+  This includes items inside shulker boxes, bundles and backpacks.
 - **Anti-duplication failsafe:** dropped items, player inventories and opened containers are checked.
   Untracked copies over the limit and duplicated copies are removed.
 - **Admin tools:** commands to set limits, see where every tracked copy was last seen, and run a full audit.
@@ -34,7 +39,7 @@ All commands require permission level 2 (operator).
 
 ## Configuration
 
-The config file is `config/itemlimiter.json`. It is created the first time the server starts.
+The config file is `config/itemlimiter.json` (same format on both loaders). It is created the first time the server starts.
 
 ```json
 {
@@ -68,19 +73,32 @@ or use `/itemlimit set`.
   in the world's saved data (`data/itemlimiter_ledger.dat`).
 - Dropped items are checked when they spawn, player inventories once per second, and containers when a player
   closes them. Splitting a stack of a tracked item is allowed.
+- In singleplayer, a `playerdata/*.dat` file that has the host's name but a different UUID (for example one copied
+  from a multiplayer backup) is ignored by audits, so it cannot collide with the host's own items.
 - Items lost in ways the mod cannot detect (for example `/setblock` over a chest) are found by the next
   `/itemlimit audit`. The audit only frees items whose last-seen location it actually inspected, so items in
   unloaded chunks are never freed by mistake.
 
 ## Building from source
 
-Requires JDK 21.
+Requires JDK 21. The project is a multi-loader Gradle build with Mojang mappings everywhere:
+
+| Directory | Contents |
+|---|---|
+| `common/` | All loader-independent code (tracking, ledger, audit, commands, config, mixins), compiled against vanilla Minecraft |
+| `neoforge/` | NeoForge entry point, event wiring, `IItemHandler` capability access, NeoForge GameTests |
+| `fabric/` | Fabric entry point, Fabric API event wiring, Transfer API (`ItemStorage`) access, Fabric GameTests |
 
 ```bash
-./gradlew build                                   # build/libs/itemlimiter-1.0.0.jar
-./gradlew runGameTestServer                       # in-world GameTests
-./gradlew runGameTestServer -PwithCreate=true     # same, with Create 6 installed
-./gradlew runClient -PwithCreate=true
+./gradlew build
+# -> build/libs/itemlimiter-neoforge-1.21.1-1.0.0.jar
+# -> build/libs/itemlimiter-fabric-1.21.1-1.0.0.jar
+#    (also in neoforge/build/libs/ and fabric/build/libs/; the fabric *-dev.jar there is not a release jar)
+
+./gradlew :neoforge:runGameTestServer                   # NeoForge GameTests
+./gradlew :neoforge:runGameTestServer -PwithCreate=true # same, with Create 6 installed
+./gradlew :fabric:runGametest                           # Fabric GameTests
+./gradlew :neoforge:runClient                           # or :fabric:runClient
 ```
 
 ## License

@@ -1,0 +1,38 @@
+// Loader-independent code (90%+ of the mod). Compiled against vanilla Minecraft with Mojang mappings via NeoForm;
+// its sources and resources are compiled into the :neoforge and :fabric jars, it is never shipped on its own.
+plugins {
+    id 'net.neoforged.moddev'
+}
+
+neoForge {
+    neoFormVersion = neo_form_version
+    parchment {
+        mappingsVersion = parchment_mappings_version
+        minecraftVersion = parchment_minecraft_version
+    }
+}
+
+dependencies {
+    // Provided at runtime by both loaders.
+    compileOnly "org.spongepowered:mixin:${mixin_version}"
+    compileOnly "io.github.llamalad7:mixinextras-common:${mixinextras_version}"
+    compileOnly "org.ow2.asm:asm-tree:${asm_version}"
+    compileOnly 'org.jetbrains:annotations:24.1.0'
+}
+
+// Expose sources/resources to the loader projects (MultiLoader layout).
+configurations {
+    commonJava {
+        canBeResolved = false
+        canBeConsumed = true
+    }
+    commonResources {
+        canBeResolved = false
+        canBeConsumed = true
+    }
+}
+
+artifacts {
+    commonJava sourceSets.main.java.sourceDirectories.singleFile
+    commonResources sourceSets.main.resources.sourceDirectories.singleFile
+}

@@ -1,0 +1,24 @@
+{
+  "required": true,
+  "minVersion": "0.8",
+  "package": "com.dzk678.itemlimiter.mixin",
+  "compatibilityLevel": "JAVA_21",
+  "mixins": [
+    "ChunkMapAccessor",
+    "ClearInventoryCommandsMixin",
+    "CrafterBlockMixin",
+    "CraftingMenuMixin",
+    "ItemEntityMixin",
+    "ItemStackAccessor",
+    "ItemStackMixin",
+    "PlayerMixin",
+    "ResultSlotMixin",
+    "ServerGamePacketListenerImplMixin",
+    "ServerPlayerMixin",
+    "ShapedRecipeMixin",
+    "ShapelessRecipeMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}
